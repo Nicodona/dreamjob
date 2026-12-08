@@ -4,11 +4,16 @@ Njei's own job search companion, built 2026-12-08. One owner, one account.
 Every Tuesday it finds jobs for his resume, prepares the documents for each,
 tracks every application, and gives him ten minutes of practice a day
 (one interview question, one French lesson) until he says he has a job.
-Planned address https://apply.martac.org. The workspace rules in
+Live at https://apply.martac.org since 2026-12-08. The workspace rules in
 `../CLAUDE.md` apply (plain words, no long dashes, deploy only on "deploy").
 
-**State on 2026-12-08: built and tested on the laptop only. Not deployed, no
-git remote, no APK yet.** See "First deploy" below.
+**State on 2026-12-08: deployed** (`/opt/dreamjob`, containers `dream-web` and
+`dream-db`, n8n workflow "DreamJob Clock" active, first search run, WhatsApp and
+email accepted by the gateway and the relay). Still open: no git remote (one
+local commit), no APK, no `ANTHROPIC_API_KEY` (packs and feedback run on rules).
+Later deploys: steps 3 and the tests of "First deploy" below; the domain and
+n8n steps are done. The server's `.env` holds the ShortMesh token and device
+copied from `/opt/mentor/deploy/.env` (the platform's own number).
 
 ## Layout
 
