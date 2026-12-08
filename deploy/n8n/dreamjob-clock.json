@@ -1,0 +1,92 @@
+{
+  "name": "DreamJob Clock",
+  "nodes": [
+    {
+      "parameters": { "rule": { "interval": [{ "field": "cronExpression", "expression": "0 6 * * 2" }] } },
+      "id": "d7ea0b10-0001-4a00-8a00-000000000001",
+      "name": "Every Tuesday at 06:00",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [240, 200]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "http://dream-web:8000/internal/weekly/",
+        "sendHeaders": true,
+        "headerParameters": { "parameters": [{ "name": "X-Internal-Secret", "value": "__INTERNAL_SECRET__" }, { "name": "Host", "value": "dream-web" }] },
+        "options": { "timeout": 590000 }
+      },
+      "id": "d7ea0b10-0001-4a00-8a00-000000000002",
+      "name": "Find this week's jobs",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "retryOnFail": true,
+      "maxTries": 2,
+      "waitBetweenTries": 5000,
+      "position": [500, 200]
+    },
+    {
+      "parameters": { "rule": { "interval": [{ "field": "cronExpression", "expression": "0 7 * * *" }] } },
+      "id": "d7ea0b10-0001-4a00-8a00-000000000003",
+      "name": "Every morning at 07:00",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [240, 400]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "http://dream-web:8000/internal/morning/",
+        "sendHeaders": true,
+        "headerParameters": { "parameters": [{ "name": "X-Internal-Secret", "value": "__INTERNAL_SECRET__" }, { "name": "Host", "value": "dream-web" }] },
+        "options": { "timeout": 120000 }
+      },
+      "id": "d7ea0b10-0001-4a00-8a00-000000000004",
+      "name": "Send the day's ten minutes",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 5000,
+      "position": [500, 400]
+    },
+    {
+      "parameters": { "rule": { "interval": [{ "field": "cronExpression", "expression": "30 19 * * *" }] } },
+      "id": "d7ea0b10-0001-4a00-8a00-000000000005",
+      "name": "Every evening at 19:30",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [240, 600]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "http://dream-web:8000/internal/evening/",
+        "sendHeaders": true,
+        "headerParameters": { "parameters": [{ "name": "X-Internal-Secret", "value": "__INTERNAL_SECRET__" }, { "name": "Host", "value": "dream-web" }] },
+        "options": { "timeout": 120000 }
+      },
+      "id": "d7ea0b10-0001-4a00-8a00-000000000006",
+      "name": "Remind if something is open",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 5000,
+      "position": [500, 600]
+    }
+  ],
+  "connections": {
+    "Every Tuesday at 06:00": { "main": [[{ "node": "Find this week's jobs", "type": "main", "index": 0 }]] },
+    "Every morning at 07:00": { "main": [[{ "node": "Send the day's ten minutes", "type": "main", "index": 0 }]] },
+    "Every evening at 19:30": { "main": [[{ "node": "Remind if something is open", "type": "main", "index": 0 }]] }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "saveDataSuccessExecution": "none",
+    "saveManualExecutions": false,
+    "timezone": "Africa/Douala"
+  },
+  "active": false
+}

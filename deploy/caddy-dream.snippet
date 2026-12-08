@@ -1,0 +1,9 @@
+apply.{$DOMAIN} {
+	tls {
+		on_demand
+	}
+	# Only n8n, inside the Docker network, may reach these.
+	@internal path /internal/*
+	respond @internal 404
+	reverse_proxy dream-web:8000
+}

@@ -1,0 +1,17 @@
+# Python
+.venv/
+__pycache__/
+*.pyc
+*.sqlite3
+backend/staticfiles/
+backend/runserver.log
+# Node
+mobile/node_modules/
+mobile/.expo/
+mobile/dist/
+mobile/dist-web/
+mobile/npm_install.log
+*.apk
+# Secrets
+deploy/.env
+.env

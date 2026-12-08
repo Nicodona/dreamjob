@@ -1,0 +1,41 @@
+from django.urls import path, re_path
+
+from .views import api, internal, webapp
+
+urlpatterns = [
+    path('api/health/', api.health),
+    path('api/auth/sign-in/', api.sign_in),
+    path('api/auth/password/', api.change_password),
+    path('api/me/', api.me),
+    path('api/me/hired/', api.hired),
+    path('api/today/', api.today),
+    path('api/today/task/', api.today_task),
+    path('api/jobs/', api.jobs),
+    path('api/jobs/add/', api.job_add),
+    path('api/jobs/search/', api.search_now),
+    path('api/jobs/<int:pk>/', api.job_detail),
+    path('api/jobs/<int:pk>/<str:action>/', api.job_action),
+    path('api/applications/', api.applications),
+    path('api/applications/<int:pk>/', api.application_detail),
+    path('api/applications/<int:pk>/stage/', api.application_stage),
+    path('api/applications/<int:pk>/pack/', api.application_pack),
+    path('api/followups/<int:pk>/', api.followup_done),
+    path('api/files/<int:pk>/<str:kind>.<str:ext>', api.application_file),
+    path('api/practice/', api.practice),
+    path('api/practice/next/', api.practice_next),
+    path('api/practice/answer/', api.practice_answer),
+    path('api/practice/rate/', api.practice_rate),
+    path('api/practice/real/', api.practice_real),
+    path('api/assessments/', api.assessments),
+    path('api/assessments/<int:pk>/', api.assessment_detail),
+    path('api/learn/', api.learn),
+    path('api/learn/<int:number>/', api.lesson_detail),
+    path('api/learn/<int:number>/quiz/', api.lesson_quiz),
+    path('api/messages/', api.messages),
+    path('api/messages/test/', api.message_test),
+    path('internal/weekly/', internal.weekly_search),
+    path('internal/morning/', internal.morning),
+    path('internal/evening/', internal.evening),
+    # Every other address is a page of the app.
+    re_path(r'^(?!api/|internal/|admin/|static/)(?P<path>.*)$', webapp.app_page),
+]

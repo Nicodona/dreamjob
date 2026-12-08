@@ -1,0 +1,50 @@
+# DreamJob on the shared server. It joins lewa_default so Caddy, n8n and the
+# ShortMesh API can reach it by name. Names start with dream- because a service
+# called web, db, caddy or n8n on that network would take over the school platform.
+name: dreamjob
+
+services:
+  dream-db:
+    image: postgres:16-alpine
+    container_name: dream-db
+    environment:
+      POSTGRES_DB: dreamjob
+      POSTGRES_USER: dreamjob
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set in .env}
+    volumes:
+      - dream_db:/var/lib/postgresql/data
+    networks: [dream-internal]
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U dreamjob -d dreamjob"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+
+  dream-web:
+    build: ../backend
+    image: dreamjob-api
+    container_name: dream-web
+    env_file: .env
+    environment:
+      DATABASE_URL: postgres://dreamjob:${POSTGRES_PASSWORD}@dream-db:5432/dreamjob
+    depends_on:
+      dream-db: { condition: service_healthy }
+    networks: [dream-internal, lewa]
+    restart: unless-stopped
+    mem_limit: 512m
+    healthcheck:
+      test: ["CMD-SHELL", "python -c \"import urllib.request as u; u.urlopen(u.Request('http://localhost:8000/api/health/', headers={'Host': 'dream-web'}), timeout=5)\""]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 40s
+
+volumes:
+  dream_db:
+
+networks:
+  dream-internal:
+  lewa:
+    external: true
+    name: lewa_default
