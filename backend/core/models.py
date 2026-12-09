@@ -101,6 +101,8 @@ class Job(models.Model):
     reasons = models.JSONField(default=list, blank=True)          # why it matches
     gaps = models.JSONField(default=list, blank=True)             # asked for, not on the resume
     picked = models.BooleanField(default=False)                   # one of this week's five
+    # Chance of getting it and pay together, 0 to 130: what the week's five are chosen by.
+    rank = models.PositiveSmallIntegerField(default=0)
     state = models.CharField(max_length=10, choices=STATES, default=NEW)
     skip_reason = models.CharField(max_length=40, blank=True)
 

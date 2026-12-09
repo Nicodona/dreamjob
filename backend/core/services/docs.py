@@ -198,6 +198,25 @@ def letter_pdf(profile, pack, application):
     return buffer.getvalue()
 
 
+def answers_pdf(profile, pack, application):
+    """The form answers on paper, to keep open beside the form."""
+    buffer = BytesIO()
+    doc = SimpleDocTemplate(buffer, pagesize=A4, leftMargin=20 * mm, rightMargin=20 * mm, topMargin=18 * mm,
+                            bottomMargin=18 * mm, title=f'{profile.full_name} Form Answers', author=profile.full_name)
+    title = ParagraphStyle('title', fontName='Helvetica-Bold', fontSize=15, leading=19, textColor=INK)
+    sub = ParagraphStyle('sub', fontName='Helvetica', fontSize=9.5, leading=13, textColor=SOFT)
+    question = ParagraphStyle('q', fontName='Helvetica-Bold', fontSize=10.5, leading=14, textColor=LINE, spaceBefore=10)
+    answer = ParagraphStyle('a', fontName='Helvetica', fontSize=10.2, leading=14.5, textColor=INK, spaceAfter=2)
+    story = [Paragraph(_esc(f'Form answers: {application.title}'), title),
+             Paragraph(_esc(f'{application.company}. Fix anything in [square brackets] before you paste it.'), sub),
+             HRFlowable(width='100%', thickness=0.8, color=LINE, spaceBefore=6, spaceAfter=4)]
+    for item in pack.get('answers') or []:
+        story.append(Paragraph(_esc(item.get('q', '')), question))
+        story.append(Paragraph(_esc(item.get('a', '')).replace('\n', '<br/>'), answer))
+    doc.build(story)
+    return buffer.getvalue()
+
+
 def letter_docx(profile, pack, application):
     document = _docx_base()
     document.styles['Normal'].font.size = Pt(11)

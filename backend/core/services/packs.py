@@ -274,14 +274,16 @@ def steps_for(application):
     platform = bool(job and job.is_platform)
     steps = [
         ('read', 'Read the advert once and check that Cameroon can apply.'),
-        ('resume', 'Download the resume made for this job.'),
-        ('letter', 'Read the cover letter and change anything that does not sound like you.'),
+        ('review', 'Review the resume, the cover letter and the answers. Change anything that is not true or does not sound like you.'),
+        ('approve', 'Tap "My documents are ready".'),
+        ('download', 'Download the resume and the cover letter (PDF).'),
     ]
     if platform:
-        steps += [('account', 'Create your account on their site with your email.'),
-                  ('tests', 'Take their entry test in a quiet hour. Do not rush it.')]
+        steps += [('account', 'Open their site and create your account with your email. Upload the resume.'),
+                  ('tests', 'Take their entry test in a quiet hour. Do not rush it.'),
+                  ('send', 'When it is done, tap "I have applied" here.')]
     else:
-        steps += [('form', 'Open their page and fill the form. Copy the ready answers.'),
+        steps += [('form', 'Open their page, upload the two files and fill the form. Copy the ready answers.'),
                   ('send', 'Send it, then tap "I have applied" here.')]
     return [{'key': key, 'text': text, 'done': False} for key, text in steps]
 
@@ -290,9 +292,9 @@ def build_pack(application, profile, use_ai=True):
     """Make (or remake) the pack. Returns 'ai' or 'template'."""
     base = template_pack(application, profile)
     better = ai_pack(application, profile, base) if use_ai else None
-    application.pack = better or base
+    application.pack = better or base          # a new pack is not reviewed yet
     application.pack_by = 'ai' if better else 'template'
-    if not application.checklist:
+    if not application.checklist or not any(step.get('key') == 'approve' for step in application.checklist):
         application.checklist = steps_for(application)
     application.save(update_fields=['pack', 'pack_by', 'checklist'])
     return application.pack_by

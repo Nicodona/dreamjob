@@ -81,6 +81,7 @@ export default function TrackScreen({ navigation }) {
                   <Tag label={a.stage_name} tone={STAGE_TONE[a.stage]} />
                   <Tag label={a.track_name} tone={TRACK_TONE[a.track]} />
                   {a.next_followup && daysFrom(a.next_followup.due_on) <= 0 ? <Tag label="Follow-up due" tone="gold" /> : null}
+                  {(a.stage === 'to_apply' || a.stage === 'preparing') ? <Tag label={a.reviewed ? 'Documents ready' : 'Review the documents'} tone={a.reviewed ? 'green' : 'gold'} /> : null}
                 </Row>
                 <Row style={{ justifyContent: 'space-between' }}>
                   <T.small>{when(a)}</T.small>

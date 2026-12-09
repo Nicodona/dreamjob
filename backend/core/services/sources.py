@@ -4,11 +4,14 @@ the others: its error is kept in the run's report and the search goes on.
 
 The feeds (all free, no account, read once a week):
 remotive.com, remoteok.com, jobicy.com, himalayas.app, workingnomads.com,
-weworkremotely.com and arbeitnow.com (which also lists jobs with visa help).
+weworkremotely.com, arbeitnow.com (which also lists jobs with visa help) and
+remotejobsglobal.com (no feed: its category pages, which its robots.txt allows).
+remote.co refuses programs, so the app only links to it (BOARDS below).
 """
 import html
 import logging
 import re
+import time
 import xml.etree.ElementTree as ET
 from datetime import datetime, timezone as dt_timezone
 
@@ -80,11 +83,18 @@ def _when(value):
         return None
 
 
-def _get(url, params=None):
-    response = requests.get(url, params=params, timeout=settings.JOB_FEED_TIMEOUT,
-                            headers={'User-Agent': settings.JOB_FEED_USER_AGENT, 'Accept': 'application/json, */*'})
-    response.raise_for_status()
-    return response
+def _get(url, params=None, tries=3):
+    """One page of a feed. A dropped connection is tried again after a pause."""
+    for attempt in range(tries):
+        try:
+            response = requests.get(url, params=params, timeout=settings.JOB_FEED_TIMEOUT,
+                                    headers={'User-Agent': settings.JOB_FEED_USER_AGENT, 'Accept': 'application/json, */*'})
+            response.raise_for_status()
+            return response
+        except (requests.ConnectionError, requests.Timeout):
+            if attempt == tries - 1:
+                raise
+            time.sleep(2 + 3 * attempt)
 
 
 def _job(source, external_id, url, title, **more):
@@ -234,9 +244,79 @@ def arbeitnow():
     return list(jobs.values())
 
 
+RJG = 'https://remotejobsglobal.com'
+# The category pages worth reading for this resume. Only pages the site links
+# to itself are read, at most ten, once a week.
+RJG_WANTED = ('django', 'python', 'backend-development', 'full-stack', 'fullstack', 'react', 'react-native',
+              'data-engineering', 'data-science-ai', 'airflow', 'postgresql', 'sql', 'docker', 'flutter', 'nodejs',
+              'node', 'linux', 'devops')
+_ARTICLE = re.compile(r'<article\b.*?</article>', re.S)
+
+
+def remotejobsglobal():
+    home = _get(RJG + '/').text
+    slugs = sorted(set(re.findall(r'href="' + re.escape(RJG) + r'/remote-([a-z0-9-]+)-jobs"', home)))
+    pages = [s for s in slugs if s in RJG_WANTED][:10]
+    jobs, seen = [], set()
+    for index, slug in enumerate([None] + pages):
+        try:
+            page = home if slug is None else _get(f'{RJG}/remote-{slug}-jobs').text
+        except requests.RequestException:
+            continue
+        for block in _ARTICLE.findall(page):
+            link = re.search(r'href="(' + re.escape(RJG) + r'/job/[^"]+)"', block)
+            title = re.search(r'<h2[^>]*>(.*?)</h2>', block, re.S)
+            if not link or not title or link.group(1) in seen:
+                continue
+            seen.add(link.group(1))
+            company = re.search(r'<img[^>]*alt="([^"]*)"', block)
+            when = re.search(r'<time[^>]*datetime="([^"]+)"', block)
+            places = [clean_text(p) for p in re.findall(r'<span>([^<]{2,60})</span>', block)]
+            places = [p for p in places if p.lower() not in (
+                'quick apply', 'new', 'remote', 'senior', 'junior', 'mid-level', 'mid level', 'lead', 'entry level',
+                'full-time', 'part-time', 'contract', 'freelance', 'internship', 'featured', 'intermediate', 'expert')]
+            jobs.append(_job('remotejobsglobal', link.group(1).rsplit('/', 1)[1], link.group(1), title.group(1),
+                             company=company.group(1) if company else '',
+                             location=', '.join(places) or 'Remote',
+                             description='', tags=[slug.replace('-', ' ')] if slug else [],
+                             posted_at=_when(when.group(1).replace(' ', 'T')) if when else None))
+    # The lists carry no description. Read the advert itself for the few jobs
+    # whose title is his kind of work, so they can be judged like the others.
+    from .matching import ROLE_WORDS, _has
+    wanted = [j for j in jobs if any(_has(f" {j['title'].lower()} ", word) for word, worth in ROLE_WORDS.items() if worth >= 14)]
+    for job in wanted[:12]:
+        try:
+            page = _get(job['url'], tries=2).text
+        except requests.RequestException:
+            continue
+        start = page.find('<div class="prose')
+        if start < 0:
+            continue
+        body = page[page.find('>', start) + 1:]
+        ends = [x for x in (body.find('<article'), body.find('</main>'), body.find('<section'), body.find('<aside')) if x > 0]
+        job['description'] = clean_text(body[: min(ends)] if ends else body[:20000])
+        time.sleep(1)
+    return jobs
+
+
+# The job sites, for the app's "Where the jobs come from" list. `read` says
+# whether the weekly search reads the site itself or the owner browses it.
+BOARDS = [
+    {'name': 'Himalayas', 'url': 'https://himalayas.app/jobs', 'read': True},
+    {'name': 'Remote OK', 'url': 'https://remoteok.com/', 'read': True},
+    {'name': 'We Work Remotely', 'url': 'https://weworkremotely.com/', 'read': True},
+    {'name': 'Remotive', 'url': 'https://remotive.com/remote-jobs', 'read': True},
+    {'name': 'Remote Jobs Global', 'url': 'https://remotejobsglobal.com/', 'read': True},
+    {'name': 'Remote.co', 'url': 'https://remote.co/remote-jobs/', 'read': False},
+    {'name': 'Jobicy', 'url': 'https://jobicy.com/', 'read': True},
+    {'name': 'Working Nomads', 'url': 'https://www.workingnomads.com/jobs', 'read': True},
+    {'name': 'Arbeitnow (visa help)', 'url': 'https://www.arbeitnow.com/', 'read': True},
+]
+
 READERS = {
     'remotive': remotive, 'remoteok': remoteok, 'jobicy': jobicy, 'himalayas': himalayas,
     'workingnomads': workingnomads, 'weworkremotely': weworkremotely, 'arbeitnow': arbeitnow,
+    'remotejobsglobal': remotejobsglobal,
 }
 
 

@@ -99,6 +99,13 @@ class Matching(Base):
         self.assertEqual(matching.judge(job(title='Senior Python Developer', salary_usd=None))['track'], Job.STRETCH)
         self.assertEqual(matching.judge(job(title='Full Stack Engineer', remote=False, location='Berlin', visa_help=True))['track'], Job.TRAVEL)
         self.assertEqual(matching.judge(job(title='AI Trainer - Python'))['track'], Job.AI_TRAINING)
+        # Chance and pay: open to Cameroon beats "maybe", pay lifts, a senior title and a move abroad lower.
+        base = matching.judge(job(salary_usd=None))['rank']
+        self.assertGreater(matching.judge(job(salary_usd=120000))['rank'], base)
+        self.assertLess(matching.judge(job(location='Europe', salary_usd=None))['rank'], base)
+        self.assertLess(matching.judge(job(title='Senior Python Django Developer', salary_usd=None))['rank'], base)
+        self.assertLess(matching.judge(job(remote=False, location='Berlin', visa_help=True, salary_usd=None))['rank'], base)
+        self.assertEqual(matching.chance_label(95), 'High chance')
         self.assertNotEqual(matching.judge(job(title='Senior CAE and AI Expert', remote=False, location='Lausanne'))['track'], Job.AI_TRAINING)
         self.assertLess(matching.judge(job(title='Account Executive', description='Sell software.', tags=[]))['score'], 30)
         self.assertLess(matching.judge(job(title='Principal Engineer'))['score'], fit['score'])
@@ -134,7 +141,12 @@ class WeeklySearch(Base):
         self.assertEqual(Job.objects.filter(is_platform=True).count(), 12)
         picked = Job.objects.filter(picked=True)
         self.assertEqual(picked.count(), 5)
-        self.assertTrue(picked.filter(company='Alignerr').exists())
+        # The five are the best chance and pay together: no job left out ranks above one that is in.
+        lowest = min(picked.values_list('rank', flat=True))
+        self.assertFalse(Job.objects.filter(picked=False, rank__gt=lowest).exists())
+        self.assertFalse(picked.filter(is_platform=True).exists())             # sign up pages stay on their own list
+        self.assertEqual(picked.order_by('-rank').first().title, 'Python Django Developer')
+        self.assertEqual(len(set(picked.values_list('company', flat=True))), 5)
         apps = Application.objects.all()
         self.assertEqual(apps.count(), 5)
         start = weekly.week_start()
@@ -180,6 +192,49 @@ class Applications(Base):
         self.search()
         self.app = Application.objects.exclude(job__is_platform=True).first()
 
+    def test_review_then_download(self):
+        url = f'/api/applications/{self.app.id}/'
+        before = self.api.get(url).data['application']
+        self.assertFalse(before['reviewed'])
+        self.assertEqual([s['key'] for s in before['checklist']][:4], ['read', 'review', 'approve', 'download'])
+        first = before['pack']['experience'][0]
+        edited = self.api.patch(url, {'pack': {
+            'headline': 'Backend Engineer | Python, Django',
+            'skills_first': ['Python', 'Django', ''],
+            'experience': [{'company': 'A company I never worked at', 'title': 'CEO of Google', 'bullets': ['My own line about the pipelines.']}],
+        }}, format='json').data['application']
+        self.assertEqual(edited['pack']['headline'], 'Backend Engineer | Python, Django')
+        self.assertEqual(edited['pack']['skills_first'], ['Python', 'Django'])
+        self.assertEqual(edited['pack']['experience'][0]['bullets'], ['My own line about the pipelines.'])
+        self.assertEqual(edited['pack']['experience'][0]['company'], first['company'])     # facts cannot be edited away
+        self.assertEqual(edited['pack']['experience'][0]['title'], first['title'])
+        self.assertEqual(len(edited['pack']['experience']), len(before['pack']['experience']))
+        self.assertFalse(edited['reviewed'])
+        ready = self.api.patch(url, {'pack': {'reviewed': True}}, format='json').data['application']
+        self.assertTrue(ready['reviewed'])
+        self.assertEqual(ready['stage'], 'preparing')
+        self.assertTrue(all(s['done'] for s in ready['checklist'] if s['key'] in ('review', 'approve')))
+        anonymous = APIClient()
+        seen = anonymous.get(ready['files']['resume_view'].split('localhost:8000')[1])
+        self.assertTrue(seen['Content-Disposition'].startswith('inline'))
+        answers = anonymous.get(ready['files']['answers_pdf'].split('localhost:8000')[1])
+        self.assertEqual(answers.content[:4], b'%PDF')
+        # Writing the pack again asks for a new review.
+        again = self.api.post(f'/api/applications/{self.app.id}/pack/', {'ai': False}, format='json').data['application']
+        self.assertFalse(again['reviewed'])
+
+    def test_choosing_the_week_again_keeps_what_i_touched(self):
+        touched = self.app
+        self.api.patch(f'/api/applications/{touched.id}/', {'pack': {'reviewed': True}}, format='json')
+        result = weekly.run(readers={'test': fake_feed}, use_ai=False, replan=True, send=False)
+        self.assertEqual(result['cleared'], 4)
+        self.assertTrue(Application.objects.filter(pk=touched.id).exists())
+        self.assertEqual(Application.objects.filter(stage__in=Application.OPEN).count(), 5)
+        page = self.api.get('/api/jobs/').data
+        self.assertEqual(len(page['week']), 5)
+        self.assertEqual([b['name'] for b in page['boards'] if not b['read']], ['Remote.co'])
+        self.assertTrue(all(job['chance'] for job in page['jobs']))
+
     def test_pack_and_files(self):
         data = self.api.get(f'/api/applications/{self.app.id}/').data['application']
         self.assertGreaterEqual(len(data['pack']['answers']), 8)
@@ -189,6 +244,8 @@ class Applications(Base):
             self.assertNotIn(' -- ', text)
         anonymous = APIClient()
         for name, link in data['files'].items():
+            if name.endswith('_view'):
+                continue
             path = link.split('localhost:8000')[1]
             got = anonymous.get(path)
             self.assertEqual(got.status_code, 200, name)
@@ -242,7 +299,9 @@ class Applications(Base):
         self.assertEqual(pdf[:4], b'%PDF')
 
     def test_platform_followup_is_a_check(self):
-        platform = Application.objects.filter(job__is_platform=True).first()
+        alignerr = Job.objects.get(company='Alignerr')
+        started = self.api.post(f'/api/jobs/{alignerr.id}/start/').data['application']
+        platform = Application.objects.get(pk=started['id'])
         self.assertIn('account', ' '.join(s['key'] for s in platform.checklist))
         self.api.post(f'/api/applications/{platform.id}/stage/', {'stage': 'applied'}, format='json')
         self.assertEqual([f.kind for f in platform.followups.all()], ['check'])

@@ -15,7 +15,7 @@ from rest_framework.throttling import AnonRateThrottle
 
 from ..models import (AiCall, Application, ApplicationEvent, Assessment, DailyPlan, FollowUp, FrenchLesson,
                       InterviewQuestion, Job, Message, PracticeAnswer, Profile, WeeklyRun)
-from ..services import ai, daily, docs, french, interview, matching, notify, packs, review, weekly
+from ..services import ai, daily, docs, french, interview, matching, notify, packs, review, sources, weekly
 
 TRACK_NAMES = dict(Job.TRACKS)
 STAGE_NAMES = dict(Application.STAGES)
@@ -63,6 +63,7 @@ def job_out(j, full=False):
         'posted_at': j.posted_at, 'score': j.score, 'track': j.track, 'track_name': TRACK_NAMES.get(j.track, j.track),
         'region': j.region, 'region_note': j.region_note, 'reasons': j.reasons, 'gaps': j.gaps,
         'picked': j.picked, 'state': j.state, 'is_platform': j.is_platform, 'visa_help': j.visa_help,
+        'rank': j.rank, 'chance': matching.chance_label(j.rank),
         'application': application, 'tags': j.tags[:8],
     }
     if full:
@@ -73,8 +74,12 @@ def job_out(j, full=False):
 def file_links(application):
     signature = signing.dumps({'a': application.id}, salt='dreamjob-files')
     base = f'{settings.PUBLIC_BASE_URL}/api/files/{application.id}'
-    return {f'{kind}_{ext}': f'{base}/{kind}.{ext}?sig={signature}'
-            for kind in ('resume', 'letter') for ext in ('pdf', 'docx')}
+    links = {f'{kind}_{ext}': f'{base}/{kind}.{ext}?sig={signature}'
+             for kind in ('resume', 'letter') for ext in ('pdf', 'docx')}
+    links['answers_pdf'] = f'{base}/answers.pdf?sig={signature}'
+    # The same PDFs shown in the browser instead of saved, to look before approving.
+    links.update({f'{kind}_view': f'{base}/{kind}.pdf?view=1&sig={signature}' for kind in ('resume', 'letter')})
+    return links
 
 
 def followup_out(f):
@@ -88,6 +93,8 @@ def application_out(a, full=False):
         'track_name': TRACK_NAMES.get(a.track, a.track), 'stage': a.stage, 'stage_name': STAGE_NAMES[a.stage],
         'created_at': a.created_at, 'due_date': a.due_date, 'applied_at': a.applied_at, 'closed_at': a.closed_at,
         'pack_by': a.pack_by, 'outcome_reason': a.outcome_reason,
+        'reviewed': bool(a.pack.get('reviewed_at')),
+        'chance': matching.chance_label(a.job.rank) if a.job_id and a.job.rank else '',
         'steps_done': sum(1 for s in a.checklist if s.get('done')), 'steps': len(a.checklist),
         'next_followup': None, 'job': a.job_id,
     }
@@ -286,7 +293,13 @@ def jobs(request):
         rows = rows.filter(track=track)
     last = WeeklyRun.objects.filter(finished_at__isnull=False).first()
     return Response({
-        'jobs': [job_out(j) for j in rows.order_by('-picked', '-score', '-first_seen')[:120]],
+        'jobs': [job_out(j) for j in rows.order_by('-picked', '-rank', '-score', '-first_seen')[:120]],
+        'boards': sources.BOARDS,
+        # The week's five: the applications still to send, best chance first.
+        'week': [dict(application_out(a), salary_text=a.job.salary_text if a.job_id else '')
+                 for a in sorted(Application.objects.filter(stage__in=Application.OPEN).select_related('job')
+                                 .prefetch_related('followups'),
+                                 key=lambda a: (-(a.job.rank if a.job_id else 0), a.due_date or timezone.localdate()))],
         'counts': counts, 'tracks': [{'key': k, 'name': n} for k, n in Job.TRACKS],
         'last_run': {'at': last.finished_at, 'counts': last.counts, 'sources': last.sources} if last else None,
         'search_active': _profile(request).search_active,
@@ -362,7 +375,7 @@ def search_now(request):
     recent = WeeklyRun.objects.filter(trigger='owner', started_at__gte=timezone.now() - timedelta(minutes=30)).exists()
     if recent:
         return bad('You searched less than 30 minutes ago. The feeds will not have new jobs yet.', 429, 'too_soon')
-    result = weekly.run(trigger='owner', send=False)
+    result = weekly.run(trigger='owner', send=False, replan=bool(request.data.get('replan')))
     return Response(result)
 
 
@@ -393,8 +406,29 @@ def application_detail(request, pk):
         if 'due_date' in data:
             a.due_date = data['due_date'] or None
         if isinstance(data.get('pack'), dict):
-            a.pack = {**a.pack, **{k: v for k, v in data['pack'].items()
-                                   if k in ('headline', 'summary', 'cover_letter', 'answers', 'email', 'skills_first', 'experience')}}
+            sent = data['pack']
+            changes = {k: v for k, v in sent.items() if k in ('headline', 'summary', 'cover_letter', 'answers', 'email')
+                       and isinstance(v, (list, dict) if k in ('answers', 'email') else str)}
+            if isinstance(sent.get('skills_first'), list):
+                changes['skills_first'] = [str(s).strip()[:60] for s in sent['skills_first'] if str(s).strip()][:20]
+            if isinstance(sent.get('experience'), list):
+                # Only the lines under each job may change: employers, titles and dates stay the profile's.
+                kept = []
+                for old, new in zip(a.pack.get('experience', []), sent['experience']):
+                    lines = new.get('bullets') if isinstance(new, dict) else None
+                    kept.append({**old, 'bullets': [str(b).strip()[:600] for b in lines if str(b).strip()][:8]}
+                                if isinstance(lines, list) else old)
+                changes['experience'] = kept + a.pack.get('experience', [])[len(kept):]
+            if 'reviewed' in sent:
+                changes['reviewed_at'] = timezone.now().isoformat() if sent['reviewed'] else ''
+                if sent['reviewed']:
+                    for step in a.checklist:
+                        if step.get('key') in ('review', 'approve'):
+                            step['done'] = True
+                    if a.stage == Application.TO_APPLY:
+                        a.stage = Application.PREPARING
+                    ApplicationEvent.objects.create(application=a, kind='reviewed', text='You reviewed the documents and marked them ready.')
+            a.pack = {**a.pack, **changes}
         if isinstance(data.get('checklist'), list):
             a.checklist = data['checklist'][:12]
             if a.stage == Application.TO_APPLY and any(s.get('done') for s in a.checklist):
@@ -497,19 +531,22 @@ def application_file(request, pk, kind, ext):
     except signing.BadSignature:
         return HttpResponse('This link has expired. Open the application again for a new one.', status=403,
                             content_type='text/plain; charset=utf-8')
-    if signed.get('a') != pk or kind not in ('resume', 'letter') or ext not in MIME:
+    if signed.get('a') != pk or (kind, ext) not in (('resume', 'pdf'), ('resume', 'docx'), ('letter', 'pdf'),
+                                                  ('letter', 'docx'), ('answers', 'pdf')):
         return HttpResponse('Not found.', status=404, content_type='text/plain; charset=utf-8')
     a = get_object_or_404(Application, pk=pk)
     profile = Profile.objects.first()
     make = {('resume', 'pdf'): lambda: docs.resume_pdf(profile, a.pack),
             ('resume', 'docx'): lambda: docs.resume_docx(profile, a.pack),
             ('letter', 'pdf'): lambda: docs.letter_pdf(profile, a.pack, a),
-            ('letter', 'docx'): lambda: docs.letter_docx(profile, a.pack, a)}[(kind, ext)]
+            ('letter', 'docx'): lambda: docs.letter_docx(profile, a.pack, a),
+            ('answers', 'pdf'): lambda: docs.answers_pdf(profile, a.pack, a)}[(kind, ext)]
     name = re.sub(r'[^A-Za-z0-9]+', '_', profile.full_name).strip('_')
     firm = re.sub(r'[^A-Za-z0-9]+', '_', a.company or 'Application').strip('_')[:30]
-    label = 'Resume' if kind == 'resume' else 'Cover_Letter'
+    label = {'resume': 'Resume', 'letter': 'Cover_Letter', 'answers': 'Form_Answers'}[kind]
     response = HttpResponse(make(), content_type=MIME[ext])
-    response['Content-Disposition'] = f'attachment; filename="{name}_{label}_{firm}.{ext}"'
+    how = 'inline' if request.query_params.get('view') and ext == 'pdf' else 'attachment'
+    response['Content-Disposition'] = f'{how}; filename="{name}_{label}_{firm}.{ext}"'
     response['Cache-Control'] = 'no-store'
     return response
 

@@ -18,11 +18,13 @@ class Command(BaseCommand):
         parser.add_argument('job', choices=['weekly', 'morning', 'evening'])
         parser.add_argument('--quiet', action='store_true', help='Do everything but send no message.')
         parser.add_argument('--no-ai', action='store_true')
+        parser.add_argument('--replan', action='store_true',
+                            help="Weekly only: choose the week's five again. Applications already started on stay.")
 
     def handle(self, *args, **options):
         send = not options['quiet']
         if options['job'] == 'weekly':
-            result = weekly.run(trigger='hand', send=send, use_ai=not options['no_ai'])
+            result = weekly.run(trigger='hand', send=send, use_ai=not options['no_ai'], replan=options['replan'])
         elif options['job'] == 'morning':
             result = daily.morning(send=send)
         else:

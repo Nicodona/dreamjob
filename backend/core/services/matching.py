@@ -258,7 +258,33 @@ def judge(job, learned=None):
     else:
         track = Job.STRETCH
     return {'score': score, 'track': track, 'region': where, 'region_note': note,
-            'reasons': reasons[:5], 'gaps': gaps}
+            'reasons': reasons[:5], 'gaps': gaps,
+            'rank': chance_and_pay(score, where, usd, senior, travel, bool(job.get('is_platform')))}
+
+
+def chance_and_pay(score, where, usd, senior, travel, platform):
+    """One number for "how likely is he to get it, and how well does it pay".
+    The week's five are the jobs with the highest numbers.
+
+    The match score is the base. Jobs clearly open to Cameroon gain, jobs that
+    only might be lose a little. A senior title and a move abroad (a visa is
+    never sure) lower the chance. Pay adds up to 15 points: nothing below
+    USD 40,000 a year, the full 15 from USD 160,000."""
+    points = score
+    points += 10 if where == Job.REGION_YES else -6
+    if senior:
+        points -= 8
+    if travel:
+        points -= 10
+    if usd:
+        points += max(0, min(15, (usd - 40000) / 8000))
+    if platform:
+        points -= 12   # a sign up page is a side income, not the job itself
+    return max(0, min(130, int(round(points))))
+
+
+def chance_label(rank):
+    return 'High chance' if rank >= 88 else 'Good chance' if rank >= 72 else 'Fair chance'
 
 
 # How many of each list the owner sees in a week, and the least score for each.
@@ -288,24 +314,18 @@ def choose_week(judged, want=5):
             chosen.append((job, verdict))
         kept.extend(chosen)
 
-    # The week's first choices: a mix, best first, at least one from each list that has any.
-    order = [Job.FIT, Job.AI_TRAINING, Job.HIGH_PAY, Job.TRAVEL, Job.FIT, Job.STRETCH, Job.FIT, Job.AI_TRAINING]
-    by_track = {t: [r for r in kept if r[1]['track'] == t] for t in KEEP}
-    for track, rows in by_track.items():
-        # Jobs open to Cameroon first. On the platforms list the order is the score alone.
-        rows.sort(key=lambda r: (track != Job.AI_TRAINING and r[1]['region'] != Job.REGION_YES, -r[1]['score']))
+    # The week's five: the best chance of getting the job together with the
+    # best pay (`rank`), whatever list the job is on. One company once.
+    best = sorted(kept, key=lambda r: (-r[1]['rank'], -r[1]['score']))
     picked, firms = [], set()
-    for track in order * 2:
+    for job, _verdict in best:
         if len(picked) >= want:
             break
-        while by_track[track]:
-            job = by_track[track].pop(0)[0]
-            firm = (job.get('company') or job['title']).lower()
-            if firm in firms:          # one company once in a week
-                continue
-            firms.add(firm)
-            picked.append(id(job))
-            break
+        firm = (job.get('company') or job['title']).lower()
+        if firm in firms:
+            continue
+        firms.add(firm)
+        picked.append(id(job))
     return [(job, verdict, id(job) in picked) for job, verdict in kept]
 
 

@@ -72,13 +72,31 @@ def _plan_dates(start, count, taken):
     return days
 
 
-def run(trigger='schedule', readers=None, use_ai=True, send=True):
+def clear_untouched():
+    """Take back the week's choices the owner has not started on (no step
+    ticked, documents not reviewed, nothing sent), so the week can be chosen
+    again. Anything he touched stays."""
+    cleared = 0
+    for application in Application.objects.filter(stage=Application.TO_APPLY, job__isnull=False).exclude(job__source='mine'):
+        touched = any(step.get('done') for step in application.checklist) or application.pack.get('reviewed_at') or application.notes
+        if touched:
+            continue
+        job = application.job
+        application.delete()
+        job.state, job.picked = Job.NEW, False
+        job.save(update_fields=['state', 'picked'])
+        cleared += 1
+    return cleared
+
+
+def run(trigger='schedule', readers=None, use_ai=True, send=True, replan=False):
     profile = Profile.objects.select_related('user').first()
     if not profile:
         return {'ok': False, 'why': 'No owner yet. Run manage.py setup_owner first.'}
     if not profile.search_active:
         return {'ok': False, 'why': 'The search is stopped: the owner has a job.'}
     start = week_start()
+    cleared = clear_untouched() if replan else 0
     week = WeeklyRun.objects.create(week_start=start, trigger=trigger)
 
     found, report = sources.read_all(readers)
@@ -123,7 +141,7 @@ def run(trigger='schedule', readers=None, use_ai=True, send=True):
     Job.objects.filter(state=Job.NEW, is_platform=False, last_seen__lt=limit, applications__isnull=True).delete()
 
     # The week's plan: an application with its pack and its day for each first choice.
-    picked_rows = sorted((j for j in saved if j.picked), key=lambda j: (j.region != Job.REGION_YES and not j.is_platform, -j.score))
+    picked_rows = sorted((j for j in saved if j.picked), key=lambda j: -j.rank)   # the best one first in the week
     taken = list(Application.objects.filter(stage__in=Application.OPEN, due_date__gte=start).values_list('due_date', flat=True))
     for job, due in zip(picked_rows, _plan_dates(start, len(picked_rows), taken)):
         start_application(job, profile, due=due, use_ai=use_ai, why="Chosen by this week's search.")
@@ -132,7 +150,7 @@ def run(trigger='schedule', readers=None, use_ai=True, send=True):
     gaps = Counter(g for j in saved if j.track in (Job.FIT, Job.STRETCH, Job.HIGH_PAY) for g in j.gaps)
     week.sources = report
     week.counts = {'read': len(found), 'unique': len(unique), 'judged': len(judged), 'kept': len(saved),
-                   'new': new_count, 'picked': len(picked_rows), 'by_track': dict(by_track)}
+                   'new': new_count, 'picked': len(picked_rows), 'by_track': dict(by_track), 'cleared': cleared}
     week.report = {'gaps': [{'skill': skill, 'jobs': count} for skill, count in gaps.most_common(5)],
                    'patterns': review.patterns()['lines'],
                    'feeds_down': [name for name, r in report.items() if not r['ok']]}
@@ -151,16 +169,16 @@ def _tell(profile, week, saved, picked):
     lines = [f'*DreamJob: your jobs for this week*', f'Good morning {first}. I read {week.counts["read"]} adverts and kept {len(saved)} for you.', '']
     blocks = [('', [f'Good morning {first}. I read {week.counts["read"]} adverts and kept {len(saved)} for you.'])]
     if picked:
-        lines.append('*Apply to these first:*')
+        lines.append('*Your five for this week (best chance and best pay):*')
         rows = []
         for index, job in enumerate(picked, start=1):
             pay = f', {job.salary_text}' if job.salary_text else ''
-            row = f'{index}. {job.title} at {job.company} ({names[job.track]}{pay})'
+            row = f'{index}. {job.title} at {job.company} ({matching.chance_label(job.rank)}{pay})'
             lines.append(row)
             rows.append(row)
-        blocks.append(('Apply to these first', rows))
+        blocks.append(('Your five for this week', rows))
         lines.append('')
-        lines.append('The resume, cover letter and form answers for each one are ready in the app.')
+        lines.append('A resume, a cover letter and form answers are prepared for each. Review them in the app, then download.')
     count_line = ', '.join(f'{count} {names[track].lower()}' for track, count in week.counts['by_track'].items())
     lines += ['', f'On the list: {count_line}.']
     blocks.append(('On the list', [count_line + '.']))
@@ -184,7 +202,7 @@ def swap_pick(job, profile):
         application.save(update_fields=['stage', 'closed_at'])
         ApplicationEvent.objects.create(application=application, kind='withdrawn', text='You skipped this job.')
     nxt = (Job.objects.filter(state=Job.NEW, picked=False).exclude(region=Job.REGION_NO)
-           .filter(Q(run=job.run) | Q(is_platform=True)).order_by('-score').first())
+           .filter(Q(run=job.run) | Q(is_platform=True)).order_by('-rank', '-score').first())
     if not nxt:
         return None
     nxt.picked = True
