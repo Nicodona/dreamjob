@@ -12,8 +12,8 @@ Live at https://apply.martac.org since 2026-12-08. The workspace rules in
 email accepted by the gateway and the relay). Repo `Nicodona/dreamjob`, branch
 `master`, remote `origin`. Still open: no APK, no `ANTHROPIC_API_KEY`.
 
-**2026-12-09, built, NOT deployed** (the server still runs 8683f0a; this batch
-also carries 4867569, the job ranking, and migrations 0002 and 0003):
+**2026-12-09 batch: deployed** (9e57d40, migrations 0002 and 0003, the AI
+lines in the server `.env`, 15 live browser checks passed):
 1. **Your stack** in Learn: 13 tracks of 5 lessons (Python, data analysis, SQL,
    Django and DRF, React, Power BI, Git, server commands, Docker, Nginx, Caddy,
    AWS, DigitalOcean), each with points, one example and a 3 question quiz
@@ -28,8 +28,8 @@ also carries 4867569, the job ranking, and migrations 0002 and 0003):
 3. **A small free AI on the server**: the `dream-llm` container (Ollama
    0.40.21, internal network only, 1.5 CPUs with a low CPU share, 3 GB,
    2048 token window, unloads after 5 idle minutes). It IS installed and running since 2026-12-09
-   (model `llama3.2:3b` in the `dream_llm` volume); dream-web only uses it
-   after the deploy and the `.env` lines below. See "AI" below.
+   (model `llama3.2:3b` in the `dream_llm` volume), used by dream-web since
+   the deploy. See "AI" below.
 Later deploys: steps 3 and the tests of "First deploy" below; the domain and
 n8n steps are done. The server's `.env` holds the ShortMesh token and device
 copied from `/opt/mentor/deploy/.env` (the platform's own number).
