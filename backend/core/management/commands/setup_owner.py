@@ -10,7 +10,7 @@ import secrets
 from django.core.management.base import BaseCommand
 
 from core.models import Profile, User
-from core.services import french, interview
+from core.services import french, interview, skills
 from core.services.profile_seed import PROFILE
 
 
@@ -27,6 +27,7 @@ class Command(BaseCommand):
         if options['content_only']:
             self.stdout.write(f'Interview questions added: {interview.load_bank()}')
             self.stdout.write(f'French lessons added: {french.load_lessons()}')
+            self.stdout.write(f'Skill lessons added: {skills.load_lessons()}')
             return
         email = PROFILE['email']
         user, created = User.objects.get_or_create(username=email, defaults={'email': email})
@@ -41,3 +42,4 @@ class Command(BaseCommand):
             self.stdout.write('Profile loaded from the resume.')
         self.stdout.write(f'Interview questions added: {interview.load_bank()}')
         self.stdout.write(f'French lessons added: {french.load_lessons()}')
+        self.stdout.write(f'Skill lessons added: {skills.load_lessons()}')

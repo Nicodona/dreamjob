@@ -2,11 +2,13 @@
 
 The bank below holds questions that interviewers really ask for the jobs the
 owner applies to: about himself, behaviour, Python, SQL, web, data, system
-design, remote work and AI training. Questions he writes down after a real
-interview join the bank and come back first. With a Claude key, new questions
-are also written for the jobs he has applied to, and each answer gets written
-feedback. Without one, feedback checks the answer against the points a strong
-answer makes.
+design, remote work and AI training, and (from practice_extra.py) data
+analysis, React, Power BI, Git, cloud, servers and Python coding tasks with a
+model solution. Questions he writes down after a real interview join the bank
+and come back first. With a Claude key, new questions are also written for the
+jobs he has applied to. Each answer gets written feedback from Claude, else
+from the small model on the server, else from rules that check the answer
+against the points a strong answer makes.
 """
 import re
 
@@ -14,6 +16,7 @@ from django.utils import timezone
 
 from ..models import Application, InterviewQuestion, Job, PracticeAnswer
 from . import ai
+from .practice_extra import CODING, TECH
 
 STAR = 'Use the STAR order: the Situation, your Task, the Action you took, the Result (with a number if you have one).'
 
@@ -195,11 +198,25 @@ BANK = [
 ]
 
 
+def _all_questions():
+    """(category, text, points, tip, solution) for every question the app ships with."""
+    rows = [(category, text, points, tip, '') for category, text, points, tip in BANK + TECH]
+    for task in CODING:
+        solution = task['solution'].rstrip() + '\n\n# Check it: these lines should run without an error.\n' + task['tests'].rstrip() + '\n'
+        rows.append(('coding', task['question'], task['points'], task['tip'], solution))
+    return rows
+
+
 def load_bank():
-    """Add the bank's questions that are not in the table yet."""
-    known = set(InterviewQuestion.objects.filter(source=InterviewQuestion.BANK).values_list('text', flat=True))
-    fresh = [InterviewQuestion(category=category, text=text, good_answer=points, tip=tip)
-             for category, text, points, tip in BANK if text not in known]
+    """Add the bank questions that are not in the table yet. A coding task also
+    gets its model solution when it has none."""
+    known = dict(InterviewQuestion.objects.filter(source=InterviewQuestion.BANK).values_list('text', 'id'))
+    fresh = []
+    for category, text, points, tip, solution in _all_questions():
+        if text not in known:
+            fresh.append(InterviewQuestion(category=category, text=text, good_answer=points, tip=tip, solution=solution))
+        elif solution:
+            InterviewQuestion.objects.filter(pk=known[text], solution='').update(solution=solution)
     InterviewQuestion.objects.bulk_create(fresh)
     return len(fresh)
 
@@ -207,7 +224,10 @@ def load_bank():
 def _wanted_categories():
     """Which kinds of question matter now, from the applications in hand."""
     tracks = list(Application.objects.exclude(stage__in=Application.CLOSED).values_list('track', flat=True))
-    order = ['about_you', 'behaviour', 'python', 'sql', 'web', 'data', 'system', 'remote', 'close']
+    # The stories (about you, behaviour) come back most often; the stack questions take turns.
+    order = ['about_you', 'python', 'behaviour', 'coding', 'sql', 'analysis', 'about_you', 'react', 'web',
+             'behaviour', 'data', 'powerbi', 'git', 'about_you', 'servers', 'cloud', 'behaviour', 'system',
+             'remote', 'close']
     if Job.AI_TRAINING in tracks or not tracks:
         order.insert(2, 'ai_training')
     return order
@@ -238,8 +258,10 @@ _FILLER = {'the', 'and', 'for', 'with', 'that', 'this', 'you', 'your', 'from', '
 
 
 def rule_feedback(question, answer):
-    """Feedback without Claude: is the answer long enough, does it use a real
+    """Feedback without AI: is the answer long enough, does it use a real
     example, and which points of a strong answer does it touch?"""
+    if question.category == 'coding':
+        return rule_code_feedback(question, answer)
     low = answer.lower()
     words = len(answer.split())
     touched, missed = [], []
@@ -274,31 +296,108 @@ def rule_feedback(question, answer):
             'better': '', 'points': question.good_answer or []}
 
 
+def rule_code_feedback(question, answer):
+    """Feedback on code without AI. The code is never run on the server: it
+    checks the function name, a return, and the points of a strong answer."""
+    name = re.search(r'\b(?:function|class)\s+([A-Za-z_]\w*)', question.text)
+    if not name:
+        name = re.search(r'\b([a-z_]\w*)\(', question.text)
+    wanted = name.group(1) if name else ''
+    low = answer.lower()
+    good, improve = [], []
+    defines = bool(wanted) and bool(re.search(rf'\b(def|class)\s+{re.escape(wanted)}\b', answer))
+    if defines:
+        good.append(f'You wrote {wanted} with the name the task asked for.')
+    elif wanted:
+        improve.append(f'Name it {wanted}, as the task says: interviewers and their tests call that name.')
+    if defines and 'return' not in low and 'yield' not in low:
+        improve.append('Your function never returns anything, so it gives back None.')
+    touched, missed = [], []
+    for point in question.good_answer or []:
+        keys = {w for w in _WORDS.findall(point.lower()) if w not in _FILLER}
+        hits = sum(1 for key in keys if key in low)
+        (touched if keys and hits >= max(1, len(keys) // 3) else missed).append(point)
+    if touched:
+        good.append('It looks like you handled: ' + '; '.join(touched[:2]) + '.')
+    if missed:
+        improve.append('Check these too: ' + '; '.join(missed[:3]) + '.')
+    improve.append('Run your code with the "Check it" lines under the model solution. That is the real test.')
+    total = max(1, len(question.good_answer or []))
+    score = round(2 + (3 if defines else 0) + 4 * len(touched) / total)
+    return {'score': max(1, min(9, score)), 'good': good, 'improve': improve[:3], 'better': '',
+            'points': question.good_answer or []}
+
+
 FEEDBACK_SCHEMA = ai.obj({'score': ai.INT, 'good': ai.STRS, 'improve': ai.STRS, 'better': ai.STR})
+# The small model judges first and scores last, and writes no "stronger version":
+# that halves its time on this server, and its rewrites added things he never said.
+# It says first whether the answer answers the question at all: without that it
+# gave 6 of 10, with praise, to an answer about JOINs under a question on transactions.
+ANSWERS_IT = {'type': 'string', 'enum': ['yes', 'partly', 'no']}
+LOCAL_FEEDBACK_SCHEMA = ai.obj({'answers_it': ANSWERS_IT, 'good': ai.STRS, 'improve': ai.STRS, 'score': ai.INT})
+# The highest score the small model may give when the answer misses the question.
+LOCAL_CAP = {'no': 3, 'partly': 6}
+
+
+def _local_feedback_prompt(question, answer):
+    """A short prompt for the small model on the server. Never for code: tried on
+    2026-12-09, it told correct code it lost the order and gave buggy code 6 of 10."""
+    return (
+        'Judge this practice interview answer like a fair, experienced interviewer.\n\n'
+        f'QUESTION ({question.category}): {question.text}\n\n'
+        'POINTS A STRONG ANSWER MAKES:\n- ' + '\n- '.join(question.good_answer or ['(none listed)']) +
+        f'\n\nHIS ANSWER:\n{answer}\n\n'
+        'Write to him as "you". Return JSON. answers_it: does his answer actually answer THIS question? yes, partly, '
+        'or no (an answer about another topic is no). good: 1 to 3 short, specific things you did well. improve: 1 to 3 '
+        'short, specific things to change, most important first. If the answer says something the points above '
+        'contradict, say so plainly as the first item of improve, in the words of the points. Do not correct anything '
+        'the points do not cover. Then score from 1 to 10 (7 means it would pass a real interview, 3 or less if it does '
+        'not answer the question).')
 
 
 def give_feedback(question, answer, profile):
-    """Score one practice answer. Returns (feedback dict, 'ai' or 'template')."""
+    """Score one practice answer. Returns (feedback dict, by): by is 'ai' for
+    Claude, 'local' for the small model on the server, 'template' for rules."""
     base = rule_feedback(question, answer)
+    reference = (f'A CORRECT SOLUTION, FOR REFERENCE (do not paste it as his):\n{question.solution}\n\n'
+                 if question.solution else '')
     prompt = (
         f'He is practising interview questions. Judge this answer as a fair, experienced interviewer would.\n\n'
         f'QUESTION ({question.category}): {question.text}\n\nHIS ANSWER:\n{answer}\n\n'
         f'POINTS A STRONG ANSWER MAKES:\n- ' + '\n- '.join(question.good_answer or ['(none listed)']) + '\n\n'
+        + reference +
         f'HIS PROFILE (for facts):\n{ai.profile_text(profile, short=True)}\n\n'
         'Return: score from 1 to 10 (7 means it would pass a real interview); good: 1 to 3 specific things he did well; '
         'improve: 1 to 3 specific things to change, most important first; better: a stronger version of HIS answer in his '
         'own voice, 90 to 150 words, using only facts from his answer and his profile. If his answer is technically wrong, '
         'say so plainly in improve and correct it in better.')
-    data = ai.ask('feedback', prompt, FEEDBACK_SCHEMA, effort='low', max_tokens=4000)
+    data, provider = ai.answer('feedback', prompt, FEEDBACK_SCHEMA, effort='low', max_tokens=4000,
+                               local=question.category != 'coding',
+                               local_prompt=_local_feedback_prompt(question, answer), local_tokens=350,
+                               local_schema=LOCAL_FEEDBACK_SCHEMA)
     if not data:
         return base, 'template'
-    return {'score': max(1, min(10, int(data['score']))), 'good': data['good'][:3], 'improve': data['improve'][:3],
-            'better': data['better'], 'points': question.good_answer or []}, 'ai'
+    good = [g.strip() for g in data['good'] if g.strip()][:3]
+    improve = [g.strip() for g in data['improve'] if g.strip()][:3]
+    if not good and not improve:
+        return base, 'template'
+    score = max(1, min(10, int(data['score'])))
+    fit = data.get('answers_it') if provider == 'local' else 'yes'
+    if fit in LOCAL_CAP:
+        score = min(score, LOCAL_CAP[fit])
+    if fit == 'no':
+        # Praise for an answer to another question only misleads him.
+        good = []
+        improve = ['This answer does not answer the question yet. Read it again and answer exactly what it asks: '
+                   'the points below are what a strong answer says.'] + improve[:2]
+    return {'score': score, 'good': good, 'improve': improve,
+            'better': (data.get('better') or '').strip(), 'points': question.good_answer or []}, ('ai' if provider == 'claude' else 'local')
 
 
 QUESTIONS_SCHEMA = ai.obj({'questions': {'type': 'array', 'items': ai.obj({
     'text': ai.STR, 'category': {'type': 'string', 'enum': ['about_you', 'behaviour', 'python', 'sql', 'web', 'data',
-                                                             'system', 'remote', 'ai_training', 'close']},
+                                                             'system', 'remote', 'ai_training', 'close', 'analysis',
+                                                             'react', 'powerbi', 'git', 'cloud', 'servers']},
     'good_answer': ai.STRS, 'tip': ai.STR})}})
 
 

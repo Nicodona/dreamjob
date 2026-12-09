@@ -99,6 +99,16 @@ ANTHROPIC_API_KEY = env('ANTHROPIC_API_KEY', '')
 AI_MODEL = env('AI_MODEL', 'claude-opus-5-5')
 AI_CALLS_PER_DAY = int(env('AI_CALLS_PER_DAY', '60'))  # a spending guard
 
+# A small free model on the server (Ollama, the dream-llm container). It answers when
+# Claude has no key, is past its daily limit or fails, and first for the purposes in
+# AI_LOCAL_FIRST. Empty LOCAL_AI_URL turns it off (the rules and templates still work).
+LOCAL_AI_URL = env('LOCAL_AI_URL', '').rstrip('/')
+# llama3.2:3b judged answers best of six small models tried on this server (2026-12-09).
+LOCAL_AI_MODEL = env('LOCAL_AI_MODEL', 'llama3.2:3b')
+LOCAL_AI_CALLS_PER_DAY = int(env('LOCAL_AI_CALLS_PER_DAY', '200'))  # it is free, but it shares the server's CPU
+LOCAL_AI_TIMEOUT = int(env('LOCAL_AI_TIMEOUT', '180'))
+AI_LOCAL_FIRST = [p.strip() for p in env('AI_LOCAL_FIRST', 'tutor').split(',') if p.strip()]
+
 # --- Messages to the owner: WhatsApp through the ShortMesh gateway on this
 # server, email through the n8n relay (DigitalOcean blocks SMTP).
 SHORTMESH_URL = env('SHORTMESH_URL', '').rstrip('/')

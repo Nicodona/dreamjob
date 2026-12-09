@@ -14,8 +14,8 @@ from rest_framework.response import Response
 from rest_framework.throttling import AnonRateThrottle
 
 from ..models import (AiCall, Application, ApplicationEvent, Assessment, DailyPlan, FollowUp, FrenchLesson,
-                      InterviewQuestion, Job, Message, PracticeAnswer, Profile, WeeklyRun)
-from ..services import ai, daily, docs, french, interview, matching, notify, packs, review, sources, weekly
+                      InterviewQuestion, Job, Message, PracticeAnswer, Profile, SkillLesson, WeeklyRun)
+from ..services import ai, daily, docs, french, interview, matching, notify, packs, review, skills, sources, weekly
 
 TRACK_NAMES = dict(Job.TRACKS)
 STAGE_NAMES = dict(Application.STAGES)
@@ -48,7 +48,9 @@ def profile_out(p):
         'learned': sorted(({'word': w, 'points': v} for w, v in (p.learned or {}).items()),
                           key=lambda r: -abs(r['points']))[:20],
         'ai_on': bool(settings.ANTHROPIC_API_KEY),
-        'ai_calls_today': AiCall.objects.filter(at__date=timezone.localdate()).count(),
+        'ai': ai.status(),
+        'ai_calls_today': AiCall.objects.filter(at__date=timezone.localdate(), provider=AiCall.CLAUDE).count(),
+        'local_calls_today': AiCall.objects.filter(at__date=timezone.localdate(), provider=AiCall.LOCAL).count(),
     }
 
 
@@ -119,14 +121,17 @@ def application_out(a, full=False):
 
 def question_out(q, with_points=False):
     data = {'id': q.id, 'text': q.text, 'category': q.category, 'source': q.source, 'asked_by': q.asked_by,
-            'tip': q.tip, 'rating': q.rating, 'times_asked': q.times_asked}
+            'tip': q.tip, 'rating': q.rating, 'times_asked': q.times_asked, 'coding': q.category == 'coding'}
     if with_points:
         data['good_answer'] = q.good_answer
+        data['solution'] = q.solution
     return data
 
 
 def answer_out(a):
-    return {'id': a.id, 'question': question_out(a.question), 'answer': a.answer, 'seconds': a.seconds,
+    # The model solution of a coding task is shown once he has answered it.
+    return {'id': a.id, 'question': question_out(a.question, with_points=a.question.category == 'coding'),
+            'answer': a.answer, 'seconds': a.seconds,
             'score': a.score, 'feedback': a.feedback, 'feedback_by': a.feedback_by, 'created_at': a.created_at}
 
 
@@ -134,6 +139,16 @@ def assessment_out(x):
     return {'id': x.id, 'name': x.name, 'kind': x.kind, 'taken_on': x.taken_on, 'result': x.result,
             'asked': x.asked, 'went_well': x.went_well, 'was_hard': x.was_hard, 'lessons': x.lessons,
             'lessons_by': x.lessons_by, 'application': x.application_id}
+
+
+def skill_out(l, full=False, names=None):
+    names = names if names is not None else {k: t['name'] for k, t in skills.tracks().items()}
+    data = {'track': l.track, 'track_name': names.get(l.track, l.track), 'number': l.number, 'level': l.level,
+            'title': l.title, 'goal': l.goal, 'done': bool(l.done_at), 'quiz_score': l.quiz_score, 'tries': l.tries}
+    if full:
+        quiz = [{'q': item['q'], 'options': item['options']} for item in l.content.get('quiz', [])]
+        data.update({'points': l.content.get('points', []), 'example': l.content.get('example') or {}, 'quiz': quiz})
+    return data
 
 
 def lesson_out(l, full=False):
@@ -253,11 +268,13 @@ def today(request):
     answered = PracticeAnswer.objects.filter(question=plan.question, created_at__date=day).first() if plan.question else None
     return Response({
         'day': day, 'me': {'name': profile.full_name.split()[0], 'search_active': profile.search_active,
-                           'hired_note': profile.hired_note, 'ai_on': bool(settings.ANTHROPIC_API_KEY)},
+                           'hired_note': profile.hired_note, 'ai_on': bool(settings.ANTHROPIC_API_KEY),
+                           'ai': ai.status()},
         'tasks': plan.tasks,
         'question': question_out(plan.question) if plan.question else None,
         'question_done': plan.question_done, 'answer': answer_out(answered) if answered else None,
         'lesson': lesson_out(plan.lesson) if plan.lesson else None, 'lesson_done': plan.lesson_done,
+        'skill': skill_out(plan.skill) if plan.skill else None, 'skill_done': plan.skill_done,
         'progress': weekly.progress(profile, day), 'streak': daily.streak(day),
         'timeline': _timeline(day),
         'patterns': review.patterns()['lines'],
@@ -553,8 +570,11 @@ def application_file(request, pk, kind, ext):
 
 # ---------------------------------------------------------------- practice
 
-CATEGORY_NAMES = {'about_you': 'About you', 'behaviour': 'Behaviour', 'python': 'Python', 'sql': 'SQL', 'web': 'Web',
-                  'data': 'Data', 'system': 'Systems', 'remote': 'Remote work', 'ai_training': 'AI training', 'close': 'Closing'}
+CATEGORY_NAMES = {'about_you': 'About you', 'behaviour': 'Behaviour', 'python': 'Python', 'coding': 'Python coding',
+                  'sql': 'SQL', 'analysis': 'Data analysis', 'data': 'Data engineering', 'web': 'Web',
+                  'react': 'React', 'powerbi': 'Power BI', 'git': 'Git and GitHub', 'cloud': 'AWS and DigitalOcean',
+                  'servers': 'Servers and Docker', 'system': 'Systems', 'remote': 'Remote work',
+                  'ai_training': 'AI training', 'close': 'Closing'}
 
 
 @api_view(['GET'])
@@ -577,6 +597,7 @@ def practice(request):
         'real': [question_out(q) for q in InterviewQuestion.objects.filter(source=InterviewQuestion.REAL).order_by('-created_at')[:20]],
         'assessments': [assessment_out(x) for x in Assessment.objects.all()[:20]],
         'ai_on': bool(settings.ANTHROPIC_API_KEY),
+        'ai': ai.status(),
     })
 
 
@@ -609,7 +630,8 @@ def practice_answer(request):
     if not plan.question_done:
         plan.question_done = True
         plan.save(update_fields=['question_done'])
-    return Response({'answer': answer_out(row), 'good_answer': question.good_answer}, status=201)
+    return Response({'answer': answer_out(row), 'good_answer': question.good_answer, 'solution': question.solution},
+                    status=201)
 
 
 @api_view(['POST'])
@@ -695,17 +717,34 @@ def learn(request):
     current = next((l for l in lessons if not l.done_at), None)
     last = WeeklyRun.objects.filter(finished_at__isnull=False).first()
     done = sum(1 for l in lessons if l.done_at)
+    names = {k: t['name'] for k, t in skills.tracks().items()}
+    by_track = {}
+    for lesson in SkillLesson.objects.all():
+        by_track.setdefault(lesson.track, []).append(lesson)
+    nxt = skills.next_lesson()
+    stack = []
+    for key, track in skills.tracks().items():
+        rows = by_track.get(key, [])
+        if not rows:
+            continue
+        stack.append({'key': key, 'name': track['name'], 'blurb': track['blurb'],
+                      'done': sum(1 for l in rows if l.done_at), 'total': len(rows),
+                      'lessons': [skill_out(l, names=names) for l in rows]})
     return Response({
         'lessons': [lesson_out(l) for l in lessons], 'current': current.number if current else None,
         'done': done, 'total': len(lessons),
         'level': (current.level if current else 'B1'),
         'gaps': (last.report.get('gaps') if last else []) or [],
+        'stack': stack,
+        'stack_next': skill_out(nxt, names=names) if nxt else None,
+        'stack_done': sum(t['done'] for t in stack), 'stack_total': sum(t['total'] for t in stack),
+        'ai': ai.status(),
     })
 
 
 @api_view(['GET'])
 def lesson_detail(request, number):
-    return Response({'lesson': lesson_out(get_object_or_404(FrenchLesson, number=number), full=True)})
+    return Response({'lesson': lesson_out(get_object_or_404(FrenchLesson, number=number), full=True), 'ai': ai.status()})
 
 
 @api_view(['POST'])
@@ -721,6 +760,56 @@ def lesson_quiz(request, number):
         plan.save(update_fields=['lesson_done'])
     nxt = french.next_lesson()
     return Response({'result': result, 'lesson': lesson_out(lesson), 'next': nxt.number if nxt else None})
+
+
+def _tutor_reply(lesson, request):
+    question = str(request.data.get('question', '')).strip()
+    if len(question) < 5:
+        return bad('Write your question first.', code='short_question')
+    if len(question) > skills.QUESTION_LIMIT:
+        return bad(f'Keep the question under {skills.QUESTION_LIMIT} characters.', code='long_question')
+    status = ai.status()
+    if not status['claude'] and not status['local']:
+        return bad('No AI helper is switched on for this app.', status=503, code='ai_off')
+    text, provider = skills.ask_tutor(lesson, question)
+    if not text:
+        return bad('The AI helper did not answer this time. Try again in a minute.', status=503, code='ai_busy')
+    return Response({'answer': text, 'by': provider})
+
+
+@api_view(['POST'])
+def lesson_ask(request, number):
+    """A question about a French lesson, answered by the AI helper."""
+    return _tutor_reply(get_object_or_404(FrenchLesson, number=number), request)
+
+
+@api_view(['GET'])
+def skill_detail(request, track, number):
+    return Response({'lesson': skill_out(get_object_or_404(SkillLesson, track=track, number=number), full=True),
+                     'ai': ai.status()})
+
+
+@api_view(['POST'])
+def skill_quiz(request, track, number):
+    lesson = get_object_or_404(SkillLesson, track=track, number=number)
+    answers = request.data.get('answers')
+    if not isinstance(answers, list):
+        return bad('Send your answers as a list.')
+    result = skills.mark_quiz(lesson, answers)
+    if result['passed']:
+        plan = daily.plan_for()
+        if not plan.skill_done:  # any stack lesson passed today counts, as with French
+            plan.skill_done = True
+            plan.save(update_fields=['skill_done'])
+    nxt = skills.next_lesson()
+    return Response({'result': result, 'lesson': skill_out(lesson),
+                     'next': skill_out(nxt) if nxt else None})
+
+
+@api_view(['POST'])
+def skill_ask(request, track, number):
+    """A question about a skill lesson, answered by the AI helper."""
+    return _tutor_reply(get_object_or_404(SkillLesson, track=track, number=number), request)
 
 
 # ---------------------------------------------------------------- messages

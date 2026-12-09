@@ -19,7 +19,7 @@ export default function TodayScreen({ navigation }) {
 
   if (!data) return <View style={{ flex: 1 }}><Header title="Today" /><Screen><ErrorBox text={error} onRetry={reload} />{error ? null : <Loading />}</Screen></View>;
 
-  const { progress, tasks, question, lesson, timeline, streak } = data;
+  const { progress, tasks, question, lesson, skill, timeline, streak } = data;
   const openTask = (task) => {
     if (task.kind === 'choose') navigation.navigate('Main', { screen: 'Jobs' });
     else if (task.ref) navigation.navigate('Application', { id: task.ref, tab: task.kind === 'followup' ? 'follow' : task.kind === 'interview' ? 'prepare' : 'pack' });
@@ -28,7 +28,8 @@ export default function TodayScreen({ navigation }) {
     setData({ ...data, tasks: tasks.map((t) => (t.key === task.key ? { ...t, done: !t.done } : t)) });
     try { await api.task(task.key, !task.done); } catch { reload(); }
   };
-  const tenDone = (data.question_done ? 1 : 0) + (data.lesson_done ? 1 : 0);
+  const parts = [question, skill, lesson].filter(Boolean).length;
+  const tenDone = (question && data.question_done ? 1 : 0) + (skill && data.skill_done ? 1 : 0) + (lesson && data.lesson_done ? 1 : 0);
   const left = Math.max(0, progress.week_goal - progress.week_sent);
 
   const hero = (
@@ -60,7 +61,7 @@ export default function TodayScreen({ navigation }) {
   );
 
   const ten = (
-    <Card title="Your ten minutes" right={<Tag label={`${tenDone}/2 done`} tone={tenDone === 2 ? 'green' : 'gold'} />}>
+    <Card title="Your practice" right={<Tag label={`${tenDone}/${parts} done`} tone={parts && tenDone === parts ? 'green' : 'gold'} />}>
       {question ? (
         <Pressable onPress={() => navigation.navigate('Main', { screen: 'Practice' })} accessibilityRole="button"
           accessibilityLabel="Open today's interview question" style={({ hovered }) => [s.tenRow, hovered && s.tenHover]}>
@@ -70,6 +71,17 @@ export default function TodayScreen({ navigation }) {
             <Text style={s.tenText} numberOfLines={3}>{question.text}</Text>
           </View>
           <Tag label={data.question_done ? 'Done' : 'Answer'} tone={data.question_done ? 'green' : 'navy'} />
+        </Pressable>
+      ) : null}
+      {skill ? (
+        <Pressable onPress={() => navigation.navigate('Skill', { track: skill.track, number: skill.number })} accessibilityRole="button"
+          accessibilityLabel="Open today's stack lesson" style={({ hovered }) => [s.tenRow, hovered && s.tenHover]}>
+          <View style={[s.tenIcon, { backgroundColor: colors.greenSoft }]}><Text style={[s.tenIconText, { color: colors.green }]}>{'</>'}</Text></View>
+          <View style={{ flex: 1 }}>
+            <T.label>{skill.track_name} lesson {skill.number}, 5 minutes</T.label>
+            <Text style={s.tenText} numberOfLines={2}>{skill.title}</Text>
+          </View>
+          <Tag label={data.skill_done ? 'Done' : 'Start'} tone={data.skill_done ? 'green' : 'navy'} />
         </Pressable>
       ) : null}
       {lesson ? (

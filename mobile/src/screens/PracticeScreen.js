@@ -4,15 +4,17 @@ import { StyleSheet, Text, View } from 'react-native';
 
 import { api } from '../api';
 import { Bar, Button, Card, Chips, ErrorBox, errorText, Field, Header, Loading, niceDate, Note, Row, Screen, Split, T, Tag, useLoad } from '../components';
+import { BY, CodeBlock, MONO } from '../learning';
 import { colors } from '../theme';
 
 const SOURCE = { real: ['A real interviewer asked you this', 'gold'], ai: ['Written for a job you applied to', 'purple'], bank: ['Common interview question', 'plain'] };
 
-function Feedback({ answer, points }) {
+function Feedback({ answer, points, solution, coding }) {
   const f = answer.feedback || {};
   const tone = answer.score >= 7 ? colors.green : answer.score >= 5 ? colors.amber : colors.red;
   return (
-    <Card title="Feedback" right={<Tag label={answer.feedback_by === 'ai' ? 'By Claude' : 'Checked against the key points'} tone="plain" />}>
+    <>
+    <Card title="Feedback" right={<Tag label={BY[answer.feedback_by] || BY.template} tone="plain" />}>
       <Row style={{ gap: 14 }}>
         <View style={[s.scoreBox, { borderColor: tone }]}><Text style={[s.scoreNum, { color: tone }]}>{answer.score}</Text><Text style={s.scoreOf}>of 10</Text></View>
         <View style={{ flex: 1 }}>
@@ -22,9 +24,18 @@ function Feedback({ answer, points }) {
       </Row>
       {f.good?.length ? <><T.label style={{ marginTop: 6 }}>What worked</T.label>{f.good.map((line) => <Row key={line} style={{ alignItems: 'flex-start' }}><Text style={s.plus}>+</Text><T.p style={{ flex: 1 }}>{line}</T.p></Row>)}</> : null}
       {f.improve?.length ? <><T.label style={{ marginTop: 6 }}>To improve</T.label>{f.improve.map((line) => <Row key={line} style={{ alignItems: 'flex-start' }}><Text style={s.arrow}>→</Text><T.p style={{ flex: 1 }}>{line}</T.p></Row>)}</> : null}
-      {f.better ? <><T.label style={{ marginTop: 6 }}>A stronger version of your answer</T.label><T.p selectable style={s.better}>{f.better}</T.p></> : null}
+      {f.better && coding ? <><T.label style={{ marginTop: 6 }}>Your code, corrected</T.label><CodeBlock code={f.better} lang="python" /></> : null}
+      {f.better && !coding ? <><T.label style={{ marginTop: 6 }}>A stronger version of your answer</T.label><T.p selectable style={s.better}>{f.better}</T.p></> : null}
       {(points || f.points)?.length ? <><T.label style={{ marginTop: 6 }}>A strong answer makes these points</T.label>{(points || f.points).map((line) => <T.p key={line}>• {line}</T.p>)}</> : null}
+      {answer.feedback_by === 'local' ? <T.small>The AI on your server is small and can be wrong. The model solution and the points above are checked.</T.small> : null}
     </Card>
+    {solution ? (
+      <Card title="A model solution">
+        <CodeBlock code={solution} lang="python" />
+        <T.small>Copy it with your own code into a Python file and run it: the "Check it" lines at the end should pass for both.</T.small>
+      </Card>
+    ) : null}
+    </>
   );
 }
 
@@ -89,6 +100,8 @@ export default function PracticeScreen() {
   if (!data) return <View style={{ flex: 1 }}><Header title="Practice" /><Screen><ErrorBox text={error} onRetry={reload} />{error ? null : <Loading />}</Screen></View>;
   const options = [{ key: 'today', label: "Today's question" }, ...data.categories.filter((c) => c.questions).map((c) => ({ key: c.key, label: c.name }))];
   const words = text.trim() ? text.trim().split(/\s+/).length : 0;
+  const coding = !!question?.coding;
+  const lines = text.trim() ? text.trim().split('\n').length : 0;
   const [sourceText, sourceTone] = SOURCE[question?.source] || SOURCE.bank;
   const clock = `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`;
 
@@ -102,11 +115,16 @@ export default function PracticeScreen() {
           {question.tip ? <Note text={`Tip: ${question.tip}`} tone="blue" /> : null}
           {!result ? (
             <>
-              <Field value={text} onChangeText={type} multiline style={{ minHeight: 170 }}
-                placeholder="Write your answer the way you would say it aloud. Aim for 80 to 150 words." />
+              {coding ? (
+                <Field value={text} onChangeText={type} multiline style={s.codeInput} autoCapitalize="none" autoCorrect={false} spellCheck={false}
+                  placeholder="Write your Python code here, as you would in a live coding interview. Say your plan in a comment first." />
+              ) : (
+                <Field value={text} onChangeText={type} multiline style={{ minHeight: 170 }}
+                  placeholder="Write your answer the way you would say it aloud. Aim for 80 to 150 words." />
+              )}
               <Row style={{ justifyContent: 'space-between' }}>
-                <T.small>{words} words{started.current ? `  ·  ${clock}` : ''}</T.small>
-                <T.small>About one minute of speech is 130 words</T.small>
+                <T.small>{coding ? `${lines} lines` : `${words} words`}{started.current ? `  ·  ${clock}` : ''}</T.small>
+                <T.small>{coding ? 'Most of these take 10 to 20 lines' : 'About one minute of speech is 130 words'}</T.small>
               </Row>
               <ErrorBox text={problem} />
               <Row wrap>
@@ -117,7 +135,7 @@ export default function PracticeScreen() {
           ) : (
             <>
               <T.label>Your answer</T.label>
-              <T.p selectable>{result.answer.answer}</T.p>
+              {coding ? <CodeBlock code={result.answer.answer} lang="python" /> : <T.p selectable>{result.answer.answer}</T.p>}
               <Row wrap>
                 <Button title="Try this one again" tone="line" small onPress={() => { setResult(null); started.current = null; setSeconds(0); }} />
                 <Button title="Next question" tone="gold" small onPress={() => another()} busy={busy === 'next'} />
@@ -131,7 +149,7 @@ export default function PracticeScreen() {
           </View>
         </Card>
       ) : <Card><T.muted>No question to show. Add one you were asked below.</T.muted></Card>}
-      {result ? <Feedback answer={result.answer} points={result.good_answer} /> : null}
+      {result ? <Feedback answer={result.answer} points={result.good_answer} solution={result.solution} coding={coding} /> : null}
     </>
   );
 
@@ -148,7 +166,9 @@ export default function PracticeScreen() {
             <Bar value={c.average} of={10} tone={c.average >= 7 ? colors.green : colors.gold} height={6} />
           </View>
         ))}
-        {!data.ai_on ? <T.small>Feedback checks your answer against the key points. With a Claude key on the server it becomes a written review of your own words.</T.small> : null}
+        <T.small>{data.ai?.claude ? 'Claude writes the feedback on your answers.'
+          : data.ai?.local ? 'The small AI on your server writes the feedback (about a minute). If it does not answer, the app checks your answer against the key points.'
+            : 'Feedback checks your answer against the key points. With an AI helper on the server it becomes a written review of your own words.'}</T.small>
       </Card>
       <Card title="A question from a real interview">
         <T.small>Write down every question an interviewer asks you. Real questions come back first.</T.small>
@@ -190,6 +210,7 @@ const s = StyleSheet.create({
   plus: { color: colors.green, fontWeight: '800' },
   arrow: { color: colors.blue, fontWeight: '800' },
   better: { backgroundColor: colors.greenSoft, padding: 12, borderRadius: 10 },
+  codeInput: { minHeight: 220, fontFamily: MONO, fontSize: 14 },
   big: { fontSize: 26, fontWeight: '800', color: colors.ink },
   past: { flexDirection: 'row', alignItems: 'center', gap: 10, paddingVertical: 6, borderTopWidth: 1, borderTopColor: colors.line },
   pastScore: { width: 34, height: 34, borderRadius: 10, alignItems: 'center', justifyContent: 'center' },

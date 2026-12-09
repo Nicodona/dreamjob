@@ -18,6 +18,7 @@ import LessonScreen from './src/screens/LessonScreen';
 import MeScreen from './src/screens/MeScreen';
 import PracticeScreen from './src/screens/PracticeScreen';
 import SignInScreen from './src/screens/SignInScreen';
+import SkillScreen from './src/screens/SkillScreen';
 import TodayScreen from './src/screens/TodayScreen';
 import TrackScreen from './src/screens/TrackScreen';
 import { colors } from './src/theme';
@@ -47,6 +48,7 @@ const linking = Platform.OS === 'web' ? {
       Job: { path: 'jobs/:id', parse: { id: Number } },
       Application: { path: 'applications/:id', parse: { id: Number } },
       Lesson: { path: 'learn/:number', parse: { number: Number } },
+      Skill: { path: 'learn/stack/:track/:number', parse: { number: Number } },
       Me: 'me',
     },
   },
@@ -54,7 +56,7 @@ const linking = Platform.OS === 'web' ? {
 const documentTitle = { formatter: () => 'DreamJob' };
 const theme = { ...DefaultTheme, colors: { ...DefaultTheme.colors, background: colors.bg } };
 const nav = createNavigationContainerRef();
-const SECTION = { Job: 'Jobs', Application: 'Track', Lesson: 'Learn', Me: 'Me' };
+const SECTION = { Job: 'Jobs', Application: 'Track', Lesson: 'Learn', Skill: 'Learn', Me: 'Me' };
 
 function TabIcon({ name, color }) {
   return <Svg width={22} height={22} viewBox="0 0 24 24" fill="none" stroke={color} strokeWidth={1.8} strokeLinecap="round" strokeLinejoin="round">{ICONS[name]}</Svg>;
@@ -159,6 +161,7 @@ export default function App() {
                     <Stack.Screen name="Job" component={JobScreen} />
                     <Stack.Screen name="Application" component={ApplicationScreen} />
                     <Stack.Screen name="Lesson" component={LessonScreen} />
+                    <Stack.Screen name="Skill" component={SkillScreen} />
                     <Stack.Screen name="Me" component={MeScreen} />
                   </>
                 ) : (

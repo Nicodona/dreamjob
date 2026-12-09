@@ -1,9 +1,9 @@
 import { useFocusEffect } from '@react-navigation/native';
-import { useCallback } from 'react';
+import { useCallback, useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 
 import { api } from '../api';
-import { Bar, Button, Card, ErrorBox, Header, Loading, Row, Screen, Split, T, Tag, useLoad } from '../components';
+import { Bar, Button, Card, Chips, ErrorBox, Header, Loading, Row, Screen, Split, T, Tag, useLoad } from '../components';
 import { colors } from '../theme';
 
 const LEVELS = { A1: 'Beginner: greet, introduce yourself, ask', A2: 'Getting by: email, past and future, problems', B1: 'At work: interviews, salary, relocation' };
@@ -27,6 +27,7 @@ const WHY = {
 
 export default function LearnScreen({ navigation }) {
   const { data, error, reload } = useLoad(() => api.learn());
+  const [part, setPart] = useState('stack');
   useFocusEffect(useCallback(() => { reload(); }, [reload]));
   if (!data) return <View style={{ flex: 1 }}><Header title="Learn" /><Screen><ErrorBox text={error} onRetry={reload} />{error ? null : <Loading />}</Screen></View>;
 
@@ -63,6 +64,46 @@ export default function LearnScreen({ navigation }) {
     </>
   );
 
+  const next = data.stack_next;
+  const openSkill = (lesson) => navigation.navigate('Skill', { track: lesson.track, number: lesson.number });
+  const stack = (
+    <>
+      <Card tone="navy">
+        <Text style={s.heroSmall}>Your stack</Text>
+        <Text style={s.heroTitle}>{next ? `${next.track_name} ${next.number}: ${next.title}` : 'Every stack lesson is done. Well done.'}</Text>
+        <Bar value={data.stack_done} of={data.stack_total} track="rgba(255,255,255,0.16)" />
+        <Text style={s.heroText}>{data.stack_done} of {data.stack_total} lessons passed. Five minutes a day goes round every part of your stack, the basics first, then what interviewers ask.</Text>
+        {next ? <Button title={next.tries ? 'Continue the lesson' : 'Start the lesson'} tone="gold" onPress={() => openSkill(next)} /> : null}
+      </Card>
+      {data.stack.map((track) => (
+        <Card key={track.key} title={track.name} right={<Tag label={`${track.done}/${track.total}`} tone={track.done === track.total ? 'green' : 'plain'} />}>
+          <T.small>{track.blurb}</T.small>
+          {track.lessons.map((lesson) => {
+            const now = next && next.track === lesson.track && next.number === lesson.number;
+            return (
+              <Pressable key={lesson.number} onPress={() => openSkill(lesson)}
+                accessibilityRole="button" accessibilityLabel={`${track.name} lesson ${lesson.number}: ${lesson.title}`}
+                style={({ hovered }) => [s.lesson, hovered && { backgroundColor: colors.bg }]}>
+                <View style={[s.num, lesson.done && s.numDone, now && s.numNow]}>
+                  <Text style={[s.numText, (lesson.done || now) && { color: colors.white }]}>{lesson.done ? '✓' : lesson.number}</Text>
+                </View>
+                <Text style={s.lessonTitle} numberOfLines={1}>{lesson.title}</Text>
+                {lesson.done ? <T.small>{lesson.quiz_score}%</T.small> : now ? <Tag label="Now" tone="gold" /> : lesson.level === 'Interview' ? <Tag label="Interview" tone="plain" /> : null}
+              </Pressable>
+            );
+          })}
+        </Card>
+      ))}
+    </>
+  );
+
+  const main = (
+    <>
+      <Chips options={[{ key: 'stack', label: 'Your stack' }, { key: 'french', label: 'French' }]} value={part} onChange={setPart} />
+      {part === 'stack' ? stack : french}
+    </>
+  );
+
   const skills = (
     <>
       <Card title="Skills to learn next">
@@ -74,19 +115,20 @@ export default function LearnScreen({ navigation }) {
           </View>
         )) : <T.muted>The list appears after the first weekly search.</T.muted>}
       </Card>
-      <Card title="How to use your ten minutes">
-        <T.p>1. Answer the interview question aloud first, then type it (3 to 5 minutes).</T.p>
-        <T.p>2. Do the French lesson and its quiz (5 minutes).</T.p>
-        <T.p>3. On application days, do the application first. It matters most.</T.p>
-        <T.p>4. After every real interview or test, write down what they asked. That is the best material you will ever get.</T.p>
+      <Card title="How to use your practice">
+        <T.p>1. On application days, do the application first. It matters most.</T.p>
+        <T.p>2. Answer the interview question aloud first, then type it (3 to 5 minutes).</T.p>
+        <T.p>3. Do one stack lesson and its quick check (5 minutes). Ask the AI helper about anything that is not clear.</T.p>
+        <T.p>4. Do the French lesson and its quiz (5 minutes).</T.p>
+        <T.p>5. After every real interview or test, write down what they asked. That is the best material you will ever get.</T.p>
       </Card>
     </>
   );
 
   return (
     <View style={{ flex: 1 }}>
-      <Header title="Learn" small="French and the skills employers ask for" />
-      <Screen onRefresh={reload}><Split main={french} side={skills} /></Screen>
+      <Header title="Learn" small="Your stack, French and the skills employers ask for" />
+      <Screen onRefresh={reload}><Split main={main} side={skills} /></Screen>
     </View>
   );
 }

@@ -187,6 +187,7 @@ class InterviewQuestion(models.Model):
     application = models.ForeignKey(Application, null=True, blank=True, on_delete=models.SET_NULL, related_name='questions')
     good_answer = models.JSONField(default=list, blank=True)      # the points a strong answer makes
     tip = models.CharField(max_length=300, blank=True)
+    solution = models.TextField(blank=True)                       # a model answer, for coding tasks (shown after answering)
     rating = models.SmallIntegerField(default=0)                  # the owner's view: 1 useful, -1 not
     rating_note = models.CharField(max_length=300, blank=True)
     times_asked = models.PositiveSmallIntegerField(default=0)
@@ -242,14 +243,38 @@ class FrenchLesson(models.Model):
         ordering = ['number']
 
 
+class SkillLesson(models.Model):
+    """A five minute lesson on one part of the owner's stack (Python, SQL, Docker...).
+    The text lives in services/skill_content and is loaded by setup_owner."""
+    track = models.CharField(max_length=20)                       # python, data, sql, ... (skill_content.TRACK_KEYS)
+    number = models.PositiveSmallIntegerField()                   # 1 to 5 within the track, basics first
+    position = models.PositiveSmallIntegerField(default=0)        # the track's place in TRACK_KEYS
+    level = models.CharField(max_length=12, default='Basics')     # Basics, Working, Interview
+    title = models.CharField(max_length=120)
+    goal = models.CharField(max_length=200, blank=True)
+    content = models.JSONField(default=dict)                      # {points: [], example: {lang, code, note}, quiz: [{q, options, answer, why}]}
+    done_at = models.DateTimeField(null=True, blank=True)
+    quiz_score = models.PositiveSmallIntegerField(null=True, blank=True)   # percent
+    tries = models.PositiveSmallIntegerField(default=0)
+
+    class Meta:
+        ordering = ['position', 'number']
+        constraints = [models.UniqueConstraint(fields=['track', 'number'], name='skill_lesson_track_number')]
+
+    def __str__(self):
+        return f'{self.track} {self.number}: {self.title}'
+
+
 class DailyPlan(models.Model):
     """The ten minutes of one day."""
     day = models.DateField(unique=True)
     question = models.ForeignKey(InterviewQuestion, null=True, blank=True, on_delete=models.SET_NULL)
     lesson = models.ForeignKey(FrenchLesson, null=True, blank=True, on_delete=models.SET_NULL)
+    skill = models.ForeignKey(SkillLesson, null=True, blank=True, on_delete=models.SET_NULL)
     tasks = models.JSONField(default=list, blank=True)            # [{key, text, kind, ref, done}]
     question_done = models.BooleanField(default=False)
     lesson_done = models.BooleanField(default=False)
+    skill_done = models.BooleanField(default=False)
     morning_sent = models.DateTimeField(null=True, blank=True)
     evening_sent = models.DateTimeField(null=True, blank=True)
 
@@ -273,8 +298,10 @@ class Message(models.Model):
 
 
 class AiCall(models.Model):
-    """One line per call to Claude, to keep spending in sight."""
+    """One line per AI call (Claude or the small model on the server), to keep spending and load in sight."""
+    CLAUDE, LOCAL = 'claude', 'local'
     at = models.DateTimeField(default=timezone.now)
+    provider = models.CharField(max_length=10, default=CLAUDE)
     purpose = models.CharField(max_length=30)
     ok = models.BooleanField(default=True)
     tokens_in = models.IntegerField(default=0)

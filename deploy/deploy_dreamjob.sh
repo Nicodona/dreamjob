@@ -1,5 +1,5 @@
 #!/bin/bash
-# On the server. DreamJob only (dream-web, dream-db): the schools are not touched.
+# On the server. DreamJob only (dream-web, dream-db; dream-llm is left running): the schools are not touched.
 # Needs /tmp/dreamjob_backend.tar (made on the laptop with
 # `git -c core.autocrlf=false archive --format=tar HEAD:backend`) and, the first
 # time, /opt/dreamjob/deploy/.env filled in from .env.example.
@@ -29,6 +29,7 @@ echo "dream-web: $s"
 echo "migrations: $(docker exec dream-web python manage.py showmigrations core 2>/dev/null | tail -1 | tr -s ' ')"
 echo "owner account: $(docker exec dream-web python manage.py shell -c 'from core.models import Profile; print(Profile.objects.count())' 2>/dev/null | tail -1) (0 means: run setup_owner once, see CLAUDE.md)"
 echo "health inside: $(docker exec dream-web python -c "import urllib.request as u; print(u.urlopen(u.Request('http://localhost:8000/api/health/', headers={'Host': 'dream-web'}), timeout=5).status)")"
+echo "ai model: $(docker inspect -f '{{.State.Health.Status}}' dream-llm 2>/dev/null || echo missing), models: $(docker exec dream-llm ollama list 2>/dev/null | awk 'NR>1{print $1}' | tr '\n' ' ')"
 echo "errors in 2 min: $(docker logs --since 2m dream-web 2>&1 | grep -c -E 'Traceback|Internal Server Error')"
 echo "rollback: copy $B/backend back to /opt/dreamjob/backend and run docker compose up -d --build dream-web"
 echo DEPLOY-END

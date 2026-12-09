@@ -1,5 +1,5 @@
-"""The ten minutes of each day: one interview question, one French lesson and
-the next steps on the applications. A message goes out in the morning with the
+"""The practice of each day: one interview question, one French lesson, one
+skill lesson from his stack, and the next steps on the applications. A message goes out in the morning with the
 plan and in the evening if something is still open."""
 from datetime import timedelta
 
@@ -7,7 +7,7 @@ from django.conf import settings
 from django.utils import timezone
 
 from ..models import Application, ApplicationEvent, DailyPlan, FollowUp, Job, Profile
-from . import french, interview, notify, review, weekly
+from . import french, interview, notify, review, skills, weekly
 
 NO_REPLY_AFTER_DAYS = 30
 
@@ -63,9 +63,10 @@ def plan_for(day=None):
     """Today's plan, made on first use and kept for the day."""
     day = day or timezone.localdate()
     plan, created = DailyPlan.objects.get_or_create(day=day)
-    if created or not plan.question_id:
+    if created or not plan.question_id or (not plan.skill_id and not plan.skill_done):
         plan.question = plan.question or interview.next_question(day)
         plan.lesson = plan.lesson or french.next_lesson()
+        plan.skill = plan.skill or skills.next_lesson()
         plan.save()
     done = {t['key'] for t in plan.tasks if t.get('done')}
     plan.tasks = [{**task, 'done': task['key'] in done} for task in tasks_for(day)]
@@ -74,10 +75,11 @@ def plan_for(day=None):
 
 
 def streak(day=None):
-    """Days in a row, up to yesterday or today, with the question or the lesson done."""
+    """Days in a row, up to yesterday or today, with the question or a lesson done."""
     day = day or timezone.localdate()
-    done_days = set(DailyPlan.objects.filter(day__lte=day).filter(question_done=True).values_list('day', flat=True))
-    done_days |= set(DailyPlan.objects.filter(day__lte=day).filter(lesson_done=True).values_list('day', flat=True))
+    done_days = set()
+    for field in ('question_done', 'lesson_done', 'skill_done'):
+        done_days |= set(DailyPlan.objects.filter(day__lte=day, **{field: True}).values_list('day', flat=True))
     count, cursor = 0, day if day in done_days else day - timedelta(days=1)
     while cursor in done_days:
         count += 1
@@ -98,7 +100,7 @@ def morning(send=True):
         return {'ok': True, 'already': True}
     done = weekly.progress(profile, day)
     first = profile.full_name.split()[0]
-    lines = [f'*DreamJob: {day:%A %d %B}*', f'Good morning {first}. Ten minutes today:', '']
+    lines = [f'*DreamJob: {day:%A %d %B}*', f'Good morning {first}. Your practice today:', '']
     blocks = []
     if plan.tasks:
         job_lines = [f'- {t["text"]}' for t in plan.tasks[:4]]
@@ -113,6 +115,11 @@ def morning(send=True):
         sample = f'{first_phrase.get("fr", "")} = {first_phrase.get("en", "")}'
         lines += ['*French*', lesson_line, sample, '']
         blocks.append(('French', [lesson_line, sample]))
+    if plan.skill:
+        track = skills.tracks().get(plan.skill.track, {}).get('name', plan.skill.track)
+        skill_line = f'{track}, lesson {plan.skill.number}: {plan.skill.title}.'
+        lines += ['*Your stack*', skill_line, '']
+        blocks.append(('Your stack', [skill_line, plan.skill.goal]))
     score = f'This week: {done["week_sent"]} of {done["week_goal"]} applications sent. In total: {done["total_sent"]} of {done["total_goal"]}.'
     days = streak(day - timedelta(days=1))
     if days >= 2:
@@ -120,7 +127,7 @@ def morning(send=True):
     lines += [score, settings.PUBLIC_BASE_URL]
     blocks.append(('Where you stand', [score]))
     if send:
-        notify.tell(profile, 'morning', f'Your ten minutes for {day:%A}', lines, blocks, ('Start my ten minutes', settings.PUBLIC_BASE_URL))
+        notify.tell(profile, 'morning', f'Your practice for {day:%A}', lines, blocks, ('Start my practice', settings.PUBLIC_BASE_URL))
     plan.morning_sent = timezone.now()
     plan.save(update_fields=['morning_sent'])
     return {'ok': True, 'tasks': len(plan.tasks)}
@@ -143,6 +150,9 @@ def evening(send=True):
         left.append('the interview question (3 minutes)')
     if not plan.lesson_done and plan.lesson:
         left.append('the French lesson (5 minutes)')
+    if not plan.skill_done and plan.skill:
+        track = skills.tracks().get(plan.skill.track, {}).get('name', plan.skill.track)
+        left.append(f'the {track} lesson (5 minutes)')
     sent = False
     if left:
         done = weekly.progress(profile, day)

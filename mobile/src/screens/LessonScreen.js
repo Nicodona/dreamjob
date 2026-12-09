@@ -3,6 +3,7 @@ import { useEffect, useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 
 import { api } from '../api';
+import { AskBox } from '../learning';
 import { Button, Card, ErrorBox, errorText, Header, Loading, Note, Row, Screen, Split, T, Tag, useLoad } from '../components';
 import { colors } from '../theme';
 
@@ -33,6 +34,7 @@ export default function LessonScreen({ navigation, route }) {
   const all = lesson.quiz.every((_, i) => picked[i] != null);
 
   const phrases = (
+    <>
     <Card title="Six phrases" right={<Button title={hidden ? 'Show the English' : 'Hide the English'} small tone="line" onPress={() => setHidden(!hidden)} />}>
       <T.small>Tap a phrase to hear it. Say it aloud twice, then hide the English and test yourself.</T.small>
       {lesson.phrases.map((p) => (
@@ -47,6 +49,8 @@ export default function LessonScreen({ navigation, route }) {
         </Pressable>
       ))}
     </Card>
+    <AskBox ai={data.ai} about="this French lesson" ask={(q) => api.lessonAsk(number, q)} />
+    </>
   );
 
   const quiz = (

@@ -110,10 +110,15 @@ export default function MeScreen({ navigation }) {
           </View>
         )) : null}
       </Card>
-      <Card title="Claude" right={<Tag label={me.ai_on ? 'On' : 'Off'} tone={me.ai_on ? 'green' : 'plain'} />}>
+      <Card title="AI helpers">
+        <Row style={{ justifyContent: 'space-between' }}><T.h>Claude</T.h><Tag label={me.ai_on ? 'On' : 'Off'} tone={me.ai_on ? 'green' : 'plain'} /></Row>
         <T.small>{me.ai_on
           ? `Claude writes your application packs, reviews your answers and studies your results. Calls today: ${me.ai_calls_today}.`
-          : 'No Claude key is set on the server, so documents and feedback are built by rules from your resume. Everything works; with a key the writing becomes personal to each advert.'}</T.small>
+          : 'No Claude key is set on the server, so application packs are built by rules from your resume. Everything works; with a key the writing becomes personal to each advert.'}</T.small>
+        <Row style={{ justifyContent: 'space-between', marginTop: 6 }}><T.h>Free AI on your server</T.h><Tag label={me.ai?.local ? 'On' : 'Off'} tone={me.ai?.local ? 'green' : 'plain'} /></Row>
+        <T.small>{me.ai?.local
+          ? `A small free model (${me.ai.local_model}) runs on your own server. It writes feedback on your practice answers when Claude is off and answers your questions in the lessons. It never writes your applications, because a small model can invent facts. Answers today: ${me.local_calls_today}.`
+          : 'Not switched on. The practice still works: answers are checked against the key points.'}</T.small>
       </Card>
       {me.learned.length ? (
         <Card title="What the search has learned from you">
